@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.0.2](https://github.com/roadrunner-server/nsq/compare/v6.0.1...v6.0.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **otel:** propagate trace headers case-insensitively and use noop fallback ([#66](https://github.com/roadrunner-server/nsq/issues/66)) ([d5546a3](https://github.com/roadrunner-server/nsq/commit/d5546a3c573f715b0c1a0caa6688cd1f590b8505))
+
 ## 6.0.1 (2026-12-01)
 
 ### 🎯 Core

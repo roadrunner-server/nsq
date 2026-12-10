@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 const (
@@ -37,7 +38,7 @@ type Driver struct {
 	log      *slog.Logger
 	pq       jobs.Queue
 	pipeline atomic.Pointer[jobs.Pipeline]
-	tracer   *sdktrace.TracerProvider
+	tracer   trace.TracerProvider
 	prop     propagation.TextMapPropagator
 
 	// nsq
@@ -54,8 +55,9 @@ type Driver struct {
 func FromConfig(_ context.Context, tracer *sdktrace.TracerProvider, configKey string, log *slog.Logger, cfg Configurer, pipe jobs.Pipeline, pq jobs.Queue) (*Driver, error) {
 	const op = errors.Op("new_nsq_consumer")
 
-	if tracer == nil {
-		tracer = sdktrace.NewTracerProvider()
+	var tp trace.TracerProvider = noop.NewTracerProvider()
+	if tracer != nil {
+		tp = tracer
 	}
 
 	prop := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}, jprop.Jaeger{})
@@ -84,15 +86,16 @@ func FromConfig(_ context.Context, tracer *sdktrace.TracerProvider, configKey st
 		conf.Topic = pipe.Name()
 	}
 
-	return newDriver(op, tracer, prop, log, pq, &conf, pipe)
+	return newDriver(op, tp, prop, log, pq, &conf, pipe)
 }
 
 // FromPipeline initializes an NSQ driver from a dynamically declared pipeline.
 func FromPipeline(_ context.Context, tracer *sdktrace.TracerProvider, pipe jobs.Pipeline, log *slog.Logger, cfg Configurer, pq jobs.Queue) (*Driver, error) {
 	const op = errors.Op("new_nsq_consumer_from_pipeline")
 
-	if tracer == nil {
-		tracer = sdktrace.NewTracerProvider()
+	var tp trace.TracerProvider = noop.NewTracerProvider()
+	if tracer != nil {
+		tp = tracer
 	}
 
 	prop := propagation.NewCompositeTextMapPropagator(propagation.TraceContext{}, propagation.Baggage{}, jprop.Jaeger{})
@@ -116,12 +119,12 @@ func FromPipeline(_ context.Context, tracer *sdktrace.TracerProvider, pipe jobs.
 
 	conf.InitDefault()
 
-	return newDriver(op, tracer, prop, log, pq, &conf, pipe)
+	return newDriver(op, tp, prop, log, pq, &conf, pipe)
 }
 
 // newDriver builds the driver and its nsqd producer. The consumer is created
 // lazily in Run/Resume, once the topic and channel are known.
-func newDriver(op errors.Op, tracer *sdktrace.TracerProvider, prop propagation.TextMapPropagator, log *slog.Logger, pq jobs.Queue, conf *config, pipe jobs.Pipeline) (*Driver, error) {
+func newDriver(op errors.Op, tracer trace.TracerProvider, prop propagation.TextMapPropagator, log *slog.Logger, pq jobs.Queue, conf *config, pipe jobs.Pipeline) (*Driver, error) {
 	producer, err := nsq.NewProducer(conf.Addr, conf.nsqConfig())
 	if err != nil {
 		return nil, errors.E(op, err)
@@ -150,7 +153,7 @@ func newDriver(op errors.Op, tracer *sdktrace.TracerProvider, prop propagation.T
 func (d *Driver) Push(ctx context.Context, job jobs.Message) error {
 	const op = errors.Op("nsq_driver_push")
 
-	ctx, span := trace.SpanFromContext(ctx).TracerProvider().Tracer(tracerName).Start(ctx, "nsq_push")
+	ctx, span := d.tracer.Tracer(tracerName).Start(ctx, "nsq_push")
 	defer span.End()
 
 	pipe := *d.pipeline.Load()
@@ -341,12 +344,14 @@ func (d *Driver) startConsumer() error {
 func (d *Driver) handleItem(ctx context.Context, item *Item) error {
 	const op = errors.Op("nsq_driver_handle_item")
 
-	if item.Hdrs == nil {
-		item.Hdrs = make(map[string][]string, 2)
-	}
+	if trace.SpanFromContext(ctx).IsRecording() {
+		if item.Hdrs == nil {
+			item.Hdrs = make(map[string][]string, 2)
+		}
 
-	// carry the trace context with the message
-	d.prop.Inject(ctx, propagation.HeaderCarrier(item.Hdrs))
+		// carry the trace context with the message
+		d.prop.Inject(ctx, headerCarrier(item.Hdrs))
+	}
 
 	body, err := json.Marshal(item)
 	if err != nil {

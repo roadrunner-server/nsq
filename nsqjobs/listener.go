@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/nsqio/go-nsq"
-	"go.opentelemetry.io/otel/propagation"
 )
 
 // Listener implements the nsq.Handler interface.
@@ -22,7 +21,7 @@ func (l *Listener) HandleMessage(m *nsq.Message) error {
 
 	item := d.unpack(m)
 
-	ctx := d.prop.Extract(context.Background(), propagation.HeaderCarrier(item.Hdrs))
+	ctx := d.prop.Extract(context.Background(), headerCarrier(item.Hdrs))
 	ctx, span := d.tracer.Tracer(tracerName).Start(ctx, "nsq_listener")
 	defer span.End()
 
@@ -31,7 +30,12 @@ func (l *Listener) HandleMessage(m *nsq.Message) error {
 		d.log.Debug("auto_ack option enabled", "id", item.Ident)
 	}
 
-	d.prop.Inject(ctx, propagation.HeaderCarrier(item.Hdrs))
+	if span.IsRecording() {
+		if item.Hdrs == nil {
+			item.Hdrs = make(map[string][]string, 2)
+		}
+		d.prop.Inject(ctx, headerCarrier(item.Hdrs))
+	}
 
 	d.pq.Insert(item)
 	d.log.Debug("job was pushed to the priority queue", "queue size", d.pq.Len())

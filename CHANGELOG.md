@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.0.3](https://github.com/roadrunner-server/nsq/compare/v6.0.2...v6.0.3) (2026-12-29)
+
+
+### Miscellaneous Chores
+
+* **deps:** update endure to v2.7.3 ([b82a78a](https://github.com/roadrunner-server/nsq/commit/b82a78a6b473791581c9aeb22c43403155792a65))
+
 ## 6.0.2 (2026-12-11)
 
 ### 🎯 Core
